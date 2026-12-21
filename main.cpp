@@ -5,10 +5,11 @@
 
 MYMOD(net.Zmods64.lightflare, LightFlare, 1.0, Zmods64)
 
-static const bool TAIL_LIGHTS = false;
+static const bool TAIL_LIGHTS = true;
 
 static eCoronaFlareType Pick(CEntity* e, u8 r, u8 g, eCoronaFlareType old)
 {
+    return FLARETYPE_SUN;
     if(!e || !e->IsVehicle()) return old;
     if(!TAIL_LIGHTS && r > g * 2) return old;
     return FLARETYPE_HEADLIGHTS;
