@@ -1,18 +1,31 @@
 #include <mod/amlmod.h>
 
 #include <aml-psdk/game_sa/entity/Entity.h>
+#include <aml-psdk/game_sa/entity/Camera.h>
 #include <aml-psdk/game_sa/other/Coronas.h>
 
-MYMOD(net.Zmods64.lightflare, LightFlare, 1.0, Zmods64)
+MYMOD(net.Zmods64.lightflare, LightFlare, 1.3, Zmods64)
 
-static const bool TAIL_LIGHTS = true;
+static const float MIN_DIST = 15.0f;
+static const float FACING   = 0.85f;
+static const float IN_VIEW  = 0.6f;
 
 static eCoronaFlareType Pick(CEntity* e, u8 r, u8 g, eCoronaFlareType old)
 {
-    return FLARETYPE_SUN;
     if(!e || !e->IsVehicle()) return old;
-    if(!TAIL_LIGHTS && r > g * 2) return old;
-    return FLARETYPE_HEADLIGHTS;
+    if(r > g * 2) return old;
+
+    CVector toCam = TheCamera.GetPosition() - e->GetPosition();
+    float dist = toCam.Magnitude();
+    if(dist < MIN_DIST) return old;
+
+    CVector car = e->GetForward();
+    if((car.x * toCam.x + car.y * toCam.y + car.z * toCam.z) / dist < FACING) return old;
+
+    CVector cam = TheCamera.GetForward();
+    if(-(cam.x * toCam.x + cam.y * toCam.y + cam.z * toCam.z) / dist < IN_VIEW) return old;
+
+    return FLARETYPE_SUN;
 }
 
 DECL_HOOKv(RegType, uintptr_t id, CEntity* e, u8 r, u8 g, u8 b, u8 a, const CVector& pos,
