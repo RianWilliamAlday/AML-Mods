@@ -1,13 +1,14 @@
 #include <mod/amlmod.h>
+#include <mod/config.h>
 
 #include <aml-psdk/game_sa/entity/Entity.h>
 #include <aml-psdk/game_sa/entity/Vehicle.h>
 #include <aml-psdk/game_sa/other/Coronas.h>
 #include <aml-psdk/game_sa/engine/Shadows.h>
 
-MYMOD(net.Zmods64.lighteditor, LightEditor, 1.0, Zmods64)
+MYMODCFG(net.Zmods64.lighteditor, LightEditor, 1.0, Keinan)
 
-struct CoronaCfg { float size, bright; int r, g, b; }; // r,g,b = -1 keeps the game's colour
+struct CoronaCfg { float size, bright; int r, g, b; };
 static CoronaCfg HEAD_C = {1,1,-1,-1,-1}, TAIL_C = {1,1,-1,-1,-1}, REV_C = {1,1,-1,-1,-1};
 
 static bool  SH_ON = false;
@@ -17,8 +18,6 @@ static uintptr_t g_headTexSym = 0;
 
 static inline u8 Clamp8(float v) { return v < 0 ? 0 : (v > 255 ? 255 : (u8)v); }
 
-// Corona editor: only vehicle lights.
-// Red = tail light, white at the front = headlight, white at the back = reverse light
 DECL_HOOKv(RegTex, uintptr_t id, CEntity* e, u8 r, u8 g, u8 b, u8 a, const CVector& pos,
     float size, float range, RwTexture* tex, eCoronaFlareType flare, u8 refl, u8 los, u8 trails,
     float angle, bool neon, float pull, bool fullBright, float fade, bool below, bool white)
@@ -36,7 +35,6 @@ DECL_HOOKv(RegTex, uintptr_t id, CEntity* e, u8 r, u8 g, u8 b, u8 a, const CVect
         angle, neon, pull, fullBright, fade, below, white);
 }
 
-// Headlight ground shadow editor: the game's own headlight pools go through here
 DECL_HOOKv(StoreCarLightShadow, CVehicle* car, i32 id, RwTexture* tex, CVector* pos,
     float fx, float fy, float sx, float sy, u8 r, u8 g, u8 b, float radius)
 {
