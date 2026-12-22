@@ -1,72 +1,98 @@
 #include <mod/amlmod.h>
 
-#include <aml-psdk/game_sa/entity/Entity.h>
+#include <aml-psdk/game_sa/entity/Vehicle.h>
 #include <aml-psdk/game_sa/entity/Camera.h>
 #include <aml-psdk/game_sa/engine/World.h>
-#include <aml-psdk/game_sa/other/Coronas.h>
+#include <aml-psdk/game_sa/engine/Shadows.h>
+#include <aml-psdk/game_sa/engine/ModelInfo.h>
+#include <aml-psdk/game_sa/engine/VehicleModelInfo.h>
 
-MYMOD(net.Zmods64.lightflare, LightFlare, 1.6, Zmods64)
+MYMOD(net.Zmods64.taillightshadow, TailLightShadow, 1.0, Zmods64)
 
-static const float FADE_START = 5.0f;
-static const float FADE_END   = 25.0f;
-static const float MAX_DIST   = 40.0f;
-static const float FACING     = 0.85f;
-static const float IN_VIEW    = 0.6f;
-static const float MARGIN     = 0.05f;
+static const float MAX_DIST     = 60.0f;
+static const float POOL_LEN     = 1.4f;
+static const float POOL_LEN_BRK = 2.2f;
+static const float POOL_WIDTH   = 0.8f;
+static const int   RED          = 70;
+static const int   RED_BRAKE    = 140;
+static const int   WHITE        = 90;
+static const float SHADOW_RANGE = 7.0f;
 
-static float FlareStrength(CEntity* e, u8 r, u8 g, const CVector& local)
+static uintptr_t g_texSym = 0;
+static const int DUMMY_LIGHT_REAR_MAIN = 1;
+static const int DUMMY_LIGHT_REAR_SECONDARY = 3;
+
+static void DrawPools(CVehicle* veh, CMatrix& matrix, RwTexture* tex, int dummyIdx, int idBase,
+                      float len, int r, int g, int b)
 {
-    if(!e || !e->IsVehicle() || !e->GetMatrix()) return 0.0f;
-    if(r > g * 2) return 0.0f; // tail light
+    CBaseModelInfo* base = CModelInfo::ms_modelInfoPtrs[veh->m_nModelIndex];
+    if(!base) return;
+    CVehicleModelInfo* mi = (CVehicleModelInfo*)base;
+    if(!mi->m_pVehicleStruct) return;
 
-    CVector offset = local;
-    CVector light = e->GetMatrix()->TransformPos(offset);
-    CVector camPos = TheCamera.GetPosition();
-    CVector toCam = camPos - light;
-    float dist = toCam.Magnitude();
-    if(dist <= FADE_START || dist >= MAX_DIST) return 0.0f;
+    CVector dummy = mi->m_pVehicleStruct->m_avDummyPos[dummyIdx];
+    if(dummy.x == 0.0f && dummy.y == 0.0f && dummy.z == 0.0f) return;
 
-    CVector car = e->GetForward();
-    if((car.x * toCam.x + car.y * toCam.y + car.z * toCam.z) / dist < FACING) return 0.0f;
-    CVector cam = TheCamera.GetForward();
-    if(-(cam.x * toCam.x + cam.y * toCam.y + cam.z * toCam.z) / dist < IN_VIEW) return 0.0f;
+    CVector back(-matrix.up.x, -matrix.up.y, 0.0f);
+    float blen = sqrtf(back.x * back.x + back.y * back.y);
+    if(blen < 0.001f) return;
+    back.x /= blen; back.y /= blen;
 
-    const float pts[5][2] = { {0,0}, {MARGIN,0}, {-MARGIN,0}, {0,MARGIN}, {0,-MARGIN} };
-    CEntity* oldIgnore = CWorld::pIgnoreEntity();
-    CWorld::pIgnoreEntity() = e;
-    bool clear = true;
-    for(int i = 0; i < 5 && clear; ++i)
+    int count = (fabsf(dummy.x) > 0.05f) ? 2 : 1;
+    for(int i = 0; i < count; ++i)
     {
-        CVector p(local.x + pts[i][0], local.y, local.z + pts[i][1]);
-        CVector target = e->GetMatrix()->TransformPos(p);
-        clear = CWorld::GetIsLineOfSightClear(camPos, target, true, true, true, true, false, true, false);
-    }
-    CWorld::pIgnoreEntity() = oldIgnore;
-    if(!clear) return 0.0f;
+        CVector local = dummy;
+        if(i == 1) local.x = -local.x;
+        CVector light = matrix.TransformPos(local);
 
-    float t = (dist - FADE_START) / (FADE_END - FADE_START);
-    if(t > 1.0f) t = 1.0f;
-    float far = (MAX_DIST - dist) / 10.0f;
-    if(far < t) t = far;
-    return t;
+        float x = light.x + back.x * len * 0.5f;
+        float y = light.y + back.y * len * 0.5f;
+        bool found = false;
+        float z = CWorld::FindGroundZFor3DCoord(x, y, light.z + 0.5f, &found, nullptr);
+        if(!found) continue;
+
+        CVector pos(x, y, z);
+        CShadows::StoreCarLightShadow(veh, idBase + i, tex, &pos,
+            back.x * len * 0.5f, back.y * len * 0.5f,
+            matrix.right.x * POOL_WIDTH, matrix.right.y * POOL_WIDTH,
+            (u8)r, (u8)g, (u8)b, SHADOW_RANGE);
+    }
 }
 
-DECL_HOOKv(RegTex, uintptr_t id, CEntity* e, u8 r, u8 g, u8 b, u8 a, const CVector& pos,
-    float size, float range, RwTexture* tex, eCoronaFlareType flare, u8 refl, u8 los, u8 trails,
-    float angle, bool neon, float pull, bool fullBright, float fade, bool below, bool white)
+DECL_HOOKv(DoVehicleLights, CVehicle* veh, CMatrix& matrix, u32 flags)
 {
-    RegTex(id, e, r, g, b, a, pos, size, range, tex, flare, refl, los, trails,
-        angle, neon, pull, fullBright, fade, below, white);
+    DoVehicleLights(veh, matrix, flags);
 
-    float s = FlareStrength(e, r, g, pos);
-    if(s <= 0.0f) return;
+    if(!g_texSym) return;
+    RwTexture* tex = *(RwTexture**)g_texSym;
+    if(!tex) return;
+    if((TheCamera.GetPosition() - matrix.pos).Magnitude() > MAX_DIST) return;
 
-    RegTex(id ^ 0x5A000000, e, (u8)(r * s), (u8)(g * s), (u8)(b * s), a, pos, 0.01f, range,
-        tex, FLARETYPE_HEADLIGHTS, 0, 0, 0, angle, false, pull, false, fade, false, false);
+    if(veh->bLightsOn)
+    {
+        bool braking = veh->m_fBreakPedal > 0.0f;
+        DrawPools(veh, matrix, tex, DUMMY_LIGHT_REAR_MAIN, 20,
+                  braking ? POOL_LEN_BRK : POOL_LEN, braking ? RED_BRAKE : RED, 0, 0);
+    }
+
+    float along = veh->m_vecMoveSpeed.x * matrix.up.x + veh->m_vecMoveSpeed.y * matrix.up.y;
+    if(veh->m_fGasPedal < 0.0f && along < -0.02f)
+    {
+        int d = DUMMY_LIGHT_REAR_SECONDARY;
+        CBaseModelInfo* base = CModelInfo::ms_modelInfoPtrs[veh->m_nModelIndex];
+        CVehicleModelInfo* mi = (CVehicleModelInfo*)base;
+        if(mi && mi->m_pVehicleStruct)
+        {
+            CVector v = mi->m_pVehicleStruct->m_avDummyPos[d];
+            if(v.x == 0.0f && v.y == 0.0f && v.z == 0.0f) d = DUMMY_LIGHT_REAR_MAIN;
+        }
+        DrawPools(veh, matrix, tex, d, 30, POOL_LEN, WHITE, WHITE, WHITE);
+    }
 }
 
 ON_MOD_LOAD()
 {
     void* game = aml->GetLibHandle("libGTASA.so");
-    HOOKSYM(RegTex, game, "_ZN8CCoronas14RegisterCoronaEjP7CEntityhhhhRK7CVectorffP9RwTexturehhhhfbfbfbb");
+    g_texSym = aml->GetSym(game, "gpShadowHeadLightsTex");
+    HOOKSYM(DoVehicleLights, game, "_ZN8CVehicle15DoVehicleLightsER7CMatrixj");
 }
