@@ -4,12 +4,12 @@
 #include <aml-psdk/game_sa/entity/Camera.h>
 #include <aml-psdk/game_sa/engine/World.h>
 #include <aml-psdk/game_sa/engine/Shadows.h>
+#include <aml-psdk/game_sa/base/ColModel.h>
 #include <aml-psdk/game_sa/engine/ModelInfo.h>
 #include <aml-psdk/game_sa/engine/VehicleModelInfo.h>
 
-MYMOD(net.Zmods64.taillightshadow, TailLightShadow, 1.2, Zmods64)
+MYMOD(net.zmods64.taillightshadow, TailLightShadow, 1.3, Keinan)
 
-// Tune these
 static const float MAX_DIST     = 60.0f;
 static const float POOL_LEN     = 1.4f;
 static const float POOL_LEN_BRK = 2.2f;
@@ -46,9 +46,29 @@ static void DrawPools(CVehicle* veh, CMatrix& matrix, RwTexture* tex, int dummyI
 
         float x = light.x + back.x * len * 0.5f;
         float y = light.y + back.y * len * 0.5f;
-        bool found = false;
-        float z = CWorld::FindGroundZFor3DCoord(x, y, light.z + 0.5f, &found, nullptr);
-        if(!found) continue;
+        float z = 0.0f;
+        bool ok = false;
+        const CStoredCollPoly& poly = veh->m_RearCollPoly;
+        if(poly.m_bIsActual)
+        {
+            const CVector& a = poly.m_aMeshVertices[0];
+            CVector u = poly.m_aMeshVertices[1] - a;
+            CVector w = poly.m_aMeshVertices[2] - a;
+            float nx = u.y * w.z - u.z * w.y;
+            float ny = u.z * w.x - u.x * w.z;
+            float nz = u.x * w.y - u.y * w.x;
+            if(fabsf(nz) > 0.01f)
+            {
+                z = a.z - (nx * (x - a.x) + ny * (y - a.y)) / nz;
+                ok = fabsf(z - matrix.pos.z) < 2.0f;
+            }
+        }
+        if(!ok)
+        {
+            bool found = false;
+            z = CWorld::FindGroundZFor3DCoord(x, y, light.z + 2.0f, &found, nullptr);
+            if(!found) z = matrix.pos.z - 0.6f;
+        }
 
         CVector pos(x, y, z);
         CShadows::StoreCarLightShadow(veh, idBase + i, tex, &pos,
