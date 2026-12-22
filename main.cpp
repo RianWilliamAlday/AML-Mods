@@ -8,15 +8,17 @@
 #include <aml-psdk/game_sa/engine/ModelInfo.h>
 #include <aml-psdk/game_sa/engine/VehicleModelInfo.h>
 
-MYMOD(net.zmods64.taillightshadow, TailLightShadow, 1.3, Keinan)
+MYMOD(net.Zmods64.taillightshadow, TailLightShadow, 1.3, Keinan)
 
-static const float MAX_DIST     = 60.0f;
+static const float MAX_DIST     = 40.0f;
 static const float POOL_LEN     = 1.4f;
 static const float POOL_LEN_BRK = 2.2f;
 static const float POOL_WIDTH   = 0.8f;
+static const float Z_LIFT       = 0.12f;
+static const bool  SINGLE_POOL  = false;
 static const int   RED          = 70;
 static const int   RED_BRAKE    = 140;
-static const float SHADOW_RANGE = 7.0f;
+static const float SHADOW_RANGE = 7.0f; 
 
 static uintptr_t g_texSym = 0;
 static const int DUMMY_LIGHT_REAR_MAIN = 1;
@@ -38,6 +40,8 @@ static void DrawPools(CVehicle* veh, CMatrix& matrix, RwTexture* tex, int dummyI
     back.x /= blen; back.y /= blen;
 
     int count = (fabsf(dummy.x) > 0.05f) ? 2 : 1;
+    float width = POOL_WIDTH;
+    if(SINGLE_POOL && count == 2) { count = 1; dummy.x = 0.0f; width = POOL_WIDTH * 2.4f; }
     for(int i = 0; i < count; ++i)
     {
         CVector local = dummy;
@@ -60,7 +64,7 @@ static void DrawPools(CVehicle* veh, CMatrix& matrix, RwTexture* tex, int dummyI
             if(fabsf(nz) > 0.01f)
             {
                 z = a.z - (nx * (x - a.x) + ny * (y - a.y)) / nz;
-                ok = fabsf(z - matrix.pos.z) < 2.0f;
+                ok = fabsf(z - matrix.pos.z) < 2.0f; // sanity check
             }
         }
         if(!ok)
@@ -70,10 +74,10 @@ static void DrawPools(CVehicle* veh, CMatrix& matrix, RwTexture* tex, int dummyI
             if(!found) z = matrix.pos.z - 0.6f;
         }
 
-        CVector pos(x, y, z);
+        CVector pos(x, y, z + Z_LIFT);
         CShadows::StoreCarLightShadow(veh, idBase + i, tex, &pos,
             back.x * len * 0.5f, back.y * len * 0.5f,
-            matrix.right.x * POOL_WIDTH, matrix.right.y * POOL_WIDTH,
+            matrix.right.x * width, matrix.right.y * width,
             (u8)r, (u8)g, (u8)b, SHADOW_RANGE);
     }
 }
