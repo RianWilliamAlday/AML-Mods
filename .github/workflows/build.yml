@@ -1,4 +1,4 @@
-name: Build TailLightShadow
+name: Build LightEditor
 on: [push, workflow_dispatch]
 
 jobs:
@@ -12,7 +12,7 @@ jobs:
           git clone --depth 1 https://github.com/RusJJ/AndroidModLoader aml
           cp -r aml/mod sdk/mod
           cp main.cpp sdk/main.cpp
-          sed -i 's/AML_PSDK_Template/TailLightShadow/g' sdk/Android.mk
+          sed -i 's/AML_PSDK_Template/LightEditor/g' sdk/Android.mk
       - name: Compile
         run: |
           "$ANDROID_NDK_LATEST_HOME/ndk-build" -C sdk NDK_PROJECT_PATH=. \
@@ -20,5 +20,5 @@ jobs:
             APP_ABI=armeabi-v7a
       - uses: actions/upload-artifact@v4
         with:
-          name: TailLightShadow
-          path: sdk/libs/armeabi-v7a/libTailLightShadow.so
+          name: LightEditor
+          path: sdk/libs/armeabi-v7a/libLightEditor.so
