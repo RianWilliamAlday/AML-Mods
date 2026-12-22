@@ -5,24 +5,26 @@
 #include <aml-psdk/game_sa/engine/World.h>
 #include <aml-psdk/game_sa/other/Coronas.h>
 
-MYMOD(net.Zmods64.lightflare, LightFlare, 1.5, Zmods64)
+MYMOD(net.Zmods64.lightflare, LightFlare, 1.6, Zmods64)
 
 static const float FADE_START = 5.0f;
-static const float FADE_END   = 30.0f;
+static const float FADE_END   = 25.0f;
+static const float MAX_DIST   = 40.0f;
 static const float FACING     = 0.85f;
 static const float IN_VIEW    = 0.6f;
 static const float MARGIN     = 0.05f;
+
 static float FlareStrength(CEntity* e, u8 r, u8 g, const CVector& local)
 {
     if(!e || !e->IsVehicle() || !e->GetMatrix()) return 0.0f;
-    if(r > g * 2) return 0.0f;
+    if(r > g * 2) return 0.0f; // tail light
 
     CVector offset = local;
     CVector light = e->GetMatrix()->TransformPos(offset);
     CVector camPos = TheCamera.GetPosition();
     CVector toCam = camPos - light;
     float dist = toCam.Magnitude();
-    if(dist <= FADE_START) return 0.0f;
+    if(dist <= FADE_START || dist >= MAX_DIST) return 0.0f;
 
     CVector car = e->GetForward();
     if((car.x * toCam.x + car.y * toCam.y + car.z * toCam.z) / dist < FACING) return 0.0f;
@@ -43,7 +45,10 @@ static float FlareStrength(CEntity* e, u8 r, u8 g, const CVector& local)
     if(!clear) return 0.0f;
 
     float t = (dist - FADE_START) / (FADE_END - FADE_START);
-    return t > 1.0f ? 1.0f : t;
+    if(t > 1.0f) t = 1.0f;
+    float far = (MAX_DIST - dist) / 10.0f;
+    if(far < t) t = far;
+    return t;
 }
 
 DECL_HOOKv(RegTex, uintptr_t id, CEntity* e, u8 r, u8 g, u8 b, u8 a, const CVector& pos,
@@ -57,7 +62,7 @@ DECL_HOOKv(RegTex, uintptr_t id, CEntity* e, u8 r, u8 g, u8 b, u8 a, const CVect
     if(s <= 0.0f) return;
 
     RegTex(id ^ 0x5A000000, e, (u8)(r * s), (u8)(g * s), (u8)(b * s), a, pos, 0.01f, range,
-        tex, FLARETYPE_HEADLIGHTS, 0, 0, 0, angle, false, pull, false, fade, false, false);
+        tex, FLARETYPE_SUN, 0, 0, 0, angle, false, pull, false, fade, false, false);
 }
 
 ON_MOD_LOAD()
