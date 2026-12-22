@@ -7,20 +7,19 @@
 #include <aml-psdk/game_sa/engine/ModelInfo.h>
 #include <aml-psdk/game_sa/engine/VehicleModelInfo.h>
 
-MYMOD(net.Zmods64.taillightshadow, TailLightShadow, 1.0, Zmods64)
+MYMOD(net.Zmods64.taillightshadow, TailLightShadow, 1.2, Zmods64)
 
+// Tune these
 static const float MAX_DIST     = 60.0f;
 static const float POOL_LEN     = 1.4f;
 static const float POOL_LEN_BRK = 2.2f;
 static const float POOL_WIDTH   = 0.8f;
 static const int   RED          = 70;
 static const int   RED_BRAKE    = 140;
-static const int   WHITE        = 90;
 static const float SHADOW_RANGE = 7.0f;
 
 static uintptr_t g_texSym = 0;
 static const int DUMMY_LIGHT_REAR_MAIN = 1;
-static const int DUMMY_LIGHT_REAR_SECONDARY = 3;
 
 static void DrawPools(CVehicle* veh, CMatrix& matrix, RwTexture* tex, int dummyIdx, int idBase,
                       float len, int r, int g, int b)
@@ -68,31 +67,20 @@ DECL_HOOKv(DoVehicleLights, CVehicle* veh, CMatrix& matrix, u32 flags)
     if(!tex) return;
     if((TheCamera.GetPosition() - matrix.pos).Magnitude() > MAX_DIST) return;
 
-    if(veh->bLightsOn)
-    {
-        bool braking = veh->m_fBreakPedal > 0.0f;
-        DrawPools(veh, matrix, tex, DUMMY_LIGHT_REAR_MAIN, 20,
-                  braking ? POOL_LEN_BRK : POOL_LEN, braking ? RED_BRAKE : RED, 0, 0);
-    }
-
     float along = veh->m_vecMoveSpeed.x * matrix.up.x + veh->m_vecMoveSpeed.y * matrix.up.y;
-    if(veh->m_fGasPedal < 0.0f && along < -0.02f)
-    {
-        int d = DUMMY_LIGHT_REAR_SECONDARY;
-        CBaseModelInfo* base = CModelInfo::ms_modelInfoPtrs[veh->m_nModelIndex];
-        CVehicleModelInfo* mi = (CVehicleModelInfo*)base;
-        if(mi && mi->m_pVehicleStruct)
-        {
-            CVector v = mi->m_pVehicleStruct->m_avDummyPos[d];
-            if(v.x == 0.0f && v.y == 0.0f && v.z == 0.0f) d = DUMMY_LIGHT_REAR_MAIN;
-        }
-        DrawPools(veh, matrix, tex, d, 30, POOL_LEN, WHITE, WHITE, WHITE);
-    }
+    bool reversing = veh->m_fGasPedal < 0.0f && along < -0.02f;
+    bool braking = veh->m_fBreakPedal > 0.0f;
+    bool bright = braking || reversing;
+
+    if(!veh->bLightsOn) return;
+
+    DrawPools(veh, matrix, tex, DUMMY_LIGHT_REAR_MAIN, 20,
+              bright ? POOL_LEN_BRK : POOL_LEN, bright ? RED_BRAKE : RED, 0, 0);
 }
 
 ON_MOD_LOAD()
 {
     void* game = aml->GetLibHandle("libGTASA.so");
-    g_texSym = aml->GetSym(game, "gpShadowHeadLightsTex");
+    g_texSym = aml->GetSym(game, "gpShadowExplosionTex");
     HOOKSYM(DoVehicleLights, game, "_ZN8CVehicle15DoVehicleLightsER7CMatrixj");
 }
