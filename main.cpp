@@ -62,7 +62,7 @@ DECL_HOOKv(RegTex, uintptr_t id, CEntity* e, u8 r, u8 g, u8 b, u8 a, const CVect
     if(s <= 0.0f) return;
 
     RegTex(id ^ 0x5A000000, e, (u8)(r * s), (u8)(g * s), (u8)(b * s), a, pos, 0.01f, range,
-        tex, FLARETYPE_SUN, 0, 0, 0, angle, false, pull, false, fade, false, false);
+        tex, FLARETYPE_HEADLIGHTS, 0, 0, 0, angle, false, pull, false, fade, false, false);
 }
 
 ON_MOD_LOAD()
