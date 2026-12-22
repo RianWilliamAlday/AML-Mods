@@ -4,12 +4,14 @@
 #include <aml-psdk/game_sa/entity/Camera.h>
 #include <aml-psdk/game_sa/engine/World.h>
 #include <aml-psdk/game_sa/engine/Shadows.h>
+#include <aml-psdk/game_sa/other/Clock.h>
 #include <aml-psdk/game_sa/base/ColModel.h>
 #include <aml-psdk/game_sa/engine/ModelInfo.h>
 #include <aml-psdk/game_sa/engine/VehicleModelInfo.h>
 
-MYMOD(net.Zmods64.taillightshadow, TailLightShadow, 1.3, Keinan)
+MYMOD(net.Zmods64.taillightshadow, TailLightShadow, 1.4, Keinan)
 
+// Tune these
 static const float MAX_DIST     = 40.0f;
 static const float POOL_LEN     = 1.4f;
 static const float POOL_LEN_BRK = 2.2f;
@@ -18,8 +20,8 @@ static const float Z_LIFT       = 0.12f;
 static const bool  SINGLE_POOL  = false;
 static const int   RED          = 70;
 static const int   RED_BRAKE    = 140;
+static const float DAY_BOOST    = 2.0f;
 static const float SHADOW_RANGE = 7.0f; 
-
 static uintptr_t g_texSym = 0;
 static const int DUMMY_LIGHT_REAR_MAIN = 1;
 
@@ -64,7 +66,7 @@ static void DrawPools(CVehicle* veh, CMatrix& matrix, RwTexture* tex, int dummyI
             if(fabsf(nz) > 0.01f)
             {
                 z = a.z - (nx * (x - a.x) + ny * (y - a.y)) / nz;
-                ok = fabsf(z - matrix.pos.z) < 2.0f; // sanity check
+                ok = fabsf(z - matrix.pos.z) < 2.0f;
             }
         }
         if(!ok)
@@ -95,11 +97,17 @@ DECL_HOOKv(DoVehicleLights, CVehicle* veh, CMatrix& matrix, u32 flags)
     bool reversing = veh->m_fGasPedal < 0.0f && along < -0.02f;
     bool braking = veh->m_fBreakPedal > 0.0f;
     bool bright = braking || reversing;
+    bool lightsOn = (veh->m_nOverrideLights == 2) || (veh->m_nOverrideLights == 0 && veh->bLightsOn);
+    if(!lightsOn) return;
 
-    if(!veh->bLightsOn) return;
-
+    int red = bright ? RED_BRAKE : RED;
+    if(CClock::GetIsTimeInRange(6, 20))
+    {
+        red = (int)(red * DAY_BOOST);
+        if(red > 255) red = 255;
+    }
     DrawPools(veh, matrix, tex, DUMMY_LIGHT_REAR_MAIN, 20,
-              bright ? POOL_LEN_BRK : POOL_LEN, bright ? RED_BRAKE : RED, 0, 0);
+              bright ? POOL_LEN_BRK : POOL_LEN, red, 0, 0);
 }
 
 ON_MOD_LOAD()
