@@ -1,5 +1,7 @@
 #include <mod/amlmod.h>
 #include <mod/config.h>
+#include <time.h>
+#include <stdlib.h>
 
 #include <aml-psdk/game_sa/Events.h>
 #include <aml-psdk/game_sa/entity/PlayerPed.h>
@@ -12,7 +14,7 @@
 #include <aml-psdk/game_sa/base/ColModel.h>
 #include <aml-psdk/game_sa/base/Timer.h>
 
-MYMODCFG(net.Zmods64.underglow, Underglow, 1.4, Keinan)
+MYMODCFG(net.Zmods64.underglow, Underglow, 1.6, Keinan)
 
 // ---- Settings (loaded from the .ini) ----
 static bool  ENABLED = true;
@@ -30,6 +32,12 @@ static bool  CYCLE = false;
 static float CYCLE_SECONDS = 6.0f;                  // seconds for one full trip through the colours
 
 // Cars driven by other peds
+static bool  KEEP_ON = true;          // [Underglow] KeepOnWhenLeft: stay on after the driver gets out, while the lights are on
+static CVehicle* g_lastPlayerVeh = nullptr;
+static CVehicle* g_prevMine = nullptr;   // the player's vehicle last frame
+static bool  g_playerGlowOn = true;      // did the dice allow the glow for the current vehicle?
+static int   PLAYER_CHANCE = 100;        // [Underglow] PlayerChance: percent of your vehicles that get it
+static bool  PLAYER_REROLL = false;      // [Underglow] RerollOnEnter: roll again every time you get in
 static bool  FOR_PLAYER = true;       // [Underglow] ForPlayerVehicle
 static bool  FOR_PEDS = false;        // [PedCars] Enabled
 static int   PED_CHANCE = 100;        // [PedCars] Chance: percent of ped cars that get it
@@ -93,6 +101,12 @@ static void HueToRGB(float h, float& r, float& g, float& b)
         case 4: r = f;     g = 0;     b = 1;     break;
         default: r = 1;    g = 0;     b = 1 - f; break;
     }
+}
+
+// Same "lights on" rule the tail light pools use
+static bool LightsAreOn(CVehicle* veh)
+{
+    return (veh->m_nOverrideLights == 2) || (veh->m_nOverrideLights == 0 && veh->bLightsOn);
 }
 
 // Half length, half width and local centre of the vehicle's collision box
@@ -202,6 +216,9 @@ ON_MOD_LOAD()
     cfg->Save();
 
     FOR_PLAYER  = cfg->Bind("ForPlayerVehicle", true, S)->GetBool();
+    KEEP_ON     = cfg->Bind("KeepOnWhenLeft", true, S)->GetBool();
+    PLAYER_CHANCE = cfg->Bind("PlayerChance", 100, S)->GetInt();
+    PLAYER_REROLL = cfg->Bind("RerollOnEnter", false, S)->GetBool();
     FOR_PEDS    = cfg->Bind("Enabled", false, "PedCars")->GetBool();
     PED_CHANCE  = cfg->Bind("Chance", 100, "PedCars")->GetInt();
     PED_DIST    = cfg->Bind("MaxDistance", 40.0f, "PedCars")->GetFloat();
@@ -221,23 +238,52 @@ ON_MOD_LOAD()
 
     if(!ENABLED) return;
 
+    srand((unsigned)time(nullptr));
     void* game = aml->GetLibHandle("libGTASA.so");
     g_texSym = aml->GetSym(game, "gpShadowExplosionTex");
 
     Events::gameProcessEvent += []()
     {
         CVehicle* mine = FindPlayerVehicle(-1, false);
-        if(mine && FOR_PLAYER) DrawGlow(mine);
-        if(!FOR_PEDS) return;
+        if(mine) g_lastPlayerVeh = mine;
+
+        // Decide whether this vehicle gets the glow when the player gets into it
+        if(mine && mine != g_prevMine)
+        {
+            int roll = PLAYER_REROLL ? (rand() % 100) : (int)((((uintptr_t)mine >> 4) * 2654435761u >> 8) % 100);
+            g_playerGlowOn = roll < PLAYER_CHANCE;
+        }
+        g_prevMine = mine;
 
         CVehiclePool* pool = CPools::ms_pVehiclePool;
         if(!pool) return;
         CVector cam = TheCamera.GetPosition();
 
+        // The vehicle the player left: keep it glowing while its lights are on
+        CVehicle* left = nullptr;
+        if(!mine && KEEP_ON && g_lastPlayerVeh)
+        {
+            for(int i = 0; i < pool->GetSize(); ++i)
+                if(pool->GetAt(i) == g_lastPlayerVeh) { left = g_lastPlayerVeh; break; } // still exists
+            if(!left) g_lastPlayerVeh = nullptr;
+        }
+
+        if(FOR_PLAYER && g_playerGlowOn)
+        {
+            if(mine) DrawGlow(mine);
+            else if(left && LightsAreOn(left) && (cam - left->GetPosition()).Magnitude() <= PED_DIST) DrawGlow(left);
+        }
+
+        if(!FOR_PEDS) return;
+
         for(int i = 0; i < pool->GetSize(); ++i)
         {
             CVehicle* veh = pool->GetAt(i);
-            if(!veh || veh == mine || !veh->m_pDriver || !veh->GetMatrix()) continue;
+            if(!veh || veh == mine || !veh->GetMatrix()) continue;
+            if(FOR_PLAYER && veh == g_lastPlayerVeh) continue; // handled above
+
+            // needs a driver, or (if enabled) its lights left on
+            if(!veh->m_pDriver && !(KEEP_ON && LightsAreOn(veh))) continue;
 
             // a model list limits it to specific cars
             if(PED_MODEL_COUNT > 0)
