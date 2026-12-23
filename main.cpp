@@ -12,9 +12,10 @@
 #include <aml-psdk/game_sa/engine/ModelInfo.h>
 #include <aml-psdk/game_sa/engine/VehicleModelInfo.h>
 
-MYMODCFG(net.Zmods64.vehiclelights, VehicleLights, 1.2, Keinan)
+MYMODCFG(net.Zmods64.vehiclelights, VehicleLights, 1.3, Keinan)
 
 static inline u8 Clamp8(float v) { return v < 0 ? 0 : (v > 255 ? 255 : (u8)v); }
+
 static bool FLARE_ON = true;
 static bool TAILPOOL_ON = true;
 static float TAIL_SIZE = 1.0f, TAIL_BRIGHT = 1.0f;
@@ -25,12 +26,14 @@ static CoronaCfg HEAD_C, TAIL_C, REV_C, BIKE_HEAD_C, BIKE_TAIL_C;
 
 struct ShadowCfg { bool on; float len, width, bright; int r, g, b; };
 static ShadowCfg CAR_SH, BIKE_SH;
+
 static const float FADE_START = 5.0f;
 static const float FADE_END   = 25.0f;
 static const float FLARE_MAX  = 40.0f;
 static const float FACING     = 0.85f;
 static const float IN_VIEW    = 0.6f;
 static const float MARGIN     = 0.05f;
+
 static float FlareStrength(CEntity* e, u8 r, u8 g, const CVector& local)
 {
     if(!e || !e->IsVehicle() || !e->GetMatrix()) return 0.0f;
@@ -73,7 +76,7 @@ DECL_HOOKv(RegTex, uintptr_t id, CEntity* e, u8 r, u8 g, u8 b, u8 a, const CVect
     float angle, bool neon, float pull, bool fullBright, float fade, bool below, bool white)
 {
     u8 r0 = r, g0 = g;
-
+    
     if(e && e->IsVehicle())
     {
         bool bike = ((CVehicle*)e)->IsBike();
@@ -216,7 +219,7 @@ DECL_HOOKv(DoVehicleLights, CVehicle* veh, CMatrix& matrix, u32 flags)
     float along = veh->m_vecMoveSpeed.x * matrix.up.x + veh->m_vecMoveSpeed.y * matrix.up.y;
     bool reversing = veh->m_fGasPedal < 0.0f && along < -0.02f;
     bool braking = veh->m_fBreakPedal > 0.0f;
-    bool bright = braking || reversing;
+    bool bright = (braking || reversing) && veh->m_pDriver;
     bool lightsOn = (veh->m_nOverrideLights == 2) || (veh->m_nOverrideLights == 0 && veh->bLightsOn);
     if(!lightsOn && !bright) return;
 
@@ -237,7 +240,7 @@ static void LoadCorona(CoronaCfg& c, const char* section)
     c.on     = cfg->Bind("Enabled", false, section)->GetBool();
     c.size   = cfg->Bind("SizeScale", 1.0f, section)->GetFloat();
     c.bright = cfg->Bind("BrightnessScale", 1.0f, section)->GetFloat();
-    c.r      = cfg->Bind("ColorR", -1, section)->GetInt(); // -1 = game default
+    c.r      = cfg->Bind("ColorR", -1, section)->GetInt();
     c.g      = cfg->Bind("ColorG", -1, section)->GetInt();
     c.b      = cfg->Bind("ColorB", -1, section)->GetInt();
 }
