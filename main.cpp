@@ -12,26 +12,25 @@
 #include <aml-psdk/game_sa/engine/ModelInfo.h>
 #include <aml-psdk/game_sa/engine/VehicleModelInfo.h>
 
-MYMODCFG(net.Zmods64.vehiclelights, VehicleLights, 1.0, Keina)
+MYMODCFG(net.Zmods64.vehiclelights, VehicleLights, 1.2, Keinan)
 
 static inline u8 Clamp8(float v) { return v < 0 ? 0 : (v > 255 ? 255 : (u8)v); }
-
 static bool FLARE_ON = true;
 static bool TAILPOOL_ON = true;
+static float TAIL_SIZE = 1.0f, TAIL_BRIGHT = 1.0f;
+static int   TAIL_R = 255, TAIL_G = 0, TAIL_B = 0;
 
 struct CoronaCfg { bool on; float size, bright; int r, g, b; };
 static CoronaCfg HEAD_C, TAIL_C, REV_C, BIKE_HEAD_C, BIKE_TAIL_C;
 
 struct ShadowCfg { bool on; float len, width, bright; int r, g, b; };
 static ShadowCfg CAR_SH, BIKE_SH;
-
 static const float FADE_START = 5.0f;
 static const float FADE_END   = 25.0f;
 static const float FLARE_MAX  = 40.0f;
 static const float FACING     = 0.85f;
 static const float IN_VIEW    = 0.6f;
 static const float MARGIN     = 0.05f;
-
 static float FlareStrength(CEntity* e, u8 r, u8 g, const CVector& local)
 {
     if(!e || !e->IsVehicle() || !e->GetMatrix()) return 0.0f;
@@ -99,7 +98,7 @@ DECL_HOOKv(RegTex, uintptr_t id, CEntity* e, u8 r, u8 g, u8 b, u8 a, const CVect
     if(s <= 0.0f) return;
 
     RegTex(id ^ 0x5A000000, e, (u8)(r * s), (u8)(g * s), (u8)(b * s), a, pos, 0.01f, range,
-        tex, FLARETYPE_HEADLIGHTS, 0, 0, 0, angle, false, pull, false, fade, false, false);
+        tex, FLARETYPE_SUN, 0, 0, 0, angle, false, pull, false, fade, false, false);
 }
 
 static uintptr_t g_expTexSym = 0;
@@ -162,8 +161,9 @@ static void DrawPools(CVehicle* veh, CMatrix& matrix, RwTexture* tex, int dummyI
     back.x /= blen; back.y /= blen;
 
     int count = (fabsf(dummy.x) > 0.05f) ? 2 : 1;
-    float width = POOL_WIDTH;
-    if(SINGLE_POOL && count == 2) { count = 1; dummy.x = 0.0f; width = POOL_WIDTH * 2.4f; }
+    float width = POOL_WIDTH * TAIL_SIZE;
+    len *= TAIL_SIZE;
+    if(SINGLE_POOL && count == 2) { count = 1; dummy.x = 0.0f; width = POOL_WIDTH * TAIL_SIZE * 2.4f; }
     for(int i = 0; i < count; ++i)
     {
         CVector local = dummy;
@@ -172,7 +172,6 @@ static void DrawPools(CVehicle* veh, CMatrix& matrix, RwTexture* tex, int dummyI
 
         float x = light.x + back.x * len * 0.5f;
         float y = light.y + back.y * len * 0.5f;
-
         float z = 0.0f;
         bool ok = false;
         const CStoredCollPoly& poly = veh->m_RearCollPoly;
@@ -218,18 +217,19 @@ DECL_HOOKv(DoVehicleLights, CVehicle* veh, CMatrix& matrix, u32 flags)
     bool reversing = veh->m_fGasPedal < 0.0f && along < -0.02f;
     bool braking = veh->m_fBreakPedal > 0.0f;
     bool bright = braking || reversing;
-
     bool lightsOn = (veh->m_nOverrideLights == 2) || (veh->m_nOverrideLights == 0 && veh->bLightsOn);
-    if(!lightsOn) return;
+    if(!lightsOn && !bright) return;
 
     int red = bright ? RED_BRAKE : RED;
     if(CClock::GetIsTimeInRange(6, 20))
     {
         red = (int)(red * DAY_BOOST);
-        if(red > 255) red = 255;
     }
+    red = (int)(red * TAIL_BRIGHT);
+    if(red > 255) red = 255;
     DrawPools(veh, matrix, tex, DUMMY_LIGHT_REAR_MAIN, 20,
-              bright ? POOL_LEN_BRK : POOL_LEN, red, 0, 0);
+              bright ? POOL_LEN_BRK : POOL_LEN,
+              red * TAIL_R / 255, red * TAIL_G / 255, red * TAIL_B / 255);
 }
 
 static void LoadCorona(CoronaCfg& c, const char* section)
@@ -237,7 +237,7 @@ static void LoadCorona(CoronaCfg& c, const char* section)
     c.on     = cfg->Bind("Enabled", false, section)->GetBool();
     c.size   = cfg->Bind("SizeScale", 1.0f, section)->GetFloat();
     c.bright = cfg->Bind("BrightnessScale", 1.0f, section)->GetFloat();
-    c.r      = cfg->Bind("ColorR", -1, section)->GetInt();
+    c.r      = cfg->Bind("ColorR", -1, section)->GetInt(); // -1 = game default
     c.g      = cfg->Bind("ColorG", -1, section)->GetInt();
     c.b      = cfg->Bind("ColorB", -1, section)->GetInt();
 }
@@ -257,6 +257,11 @@ ON_MOD_LOAD()
 {
     FLARE_ON    = cfg->Bind("Enabled", true, "Lensflare")->GetBool();
     TAILPOOL_ON = cfg->Bind("Enabled", true, "TailLightPool")->GetBool();
+    TAIL_SIZE   = cfg->Bind("SizeScale", 1.0f, "TailLightPool")->GetFloat();
+    TAIL_BRIGHT = cfg->Bind("BrightnessScale", 1.0f, "TailLightPool")->GetFloat();
+    TAIL_R      = cfg->Bind("ColorR", 255, "TailLightPool")->GetInt();
+    TAIL_G      = cfg->Bind("ColorG", 0, "TailLightPool")->GetInt();
+    TAIL_B      = cfg->Bind("ColorB", 0, "TailLightPool")->GetInt();
 
     LoadCorona(HEAD_C,      "HeadlightCorona");
     LoadCorona(TAIL_C,      "TaillightCorona");
