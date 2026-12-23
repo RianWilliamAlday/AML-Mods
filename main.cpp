@@ -5,31 +5,35 @@
 #include <aml-psdk/game_sa/entity/PlayerPed.h>
 #include <aml-psdk/game_sa/entity/Vehicle.h>
 #include <aml-psdk/game_sa/engine/World.h>
+#include <aml-psdk/game_sa/entity/Camera.h>
+#include <aml-psdk/game_sa/other/Pools.h>
 #include <aml-psdk/game_sa/engine/Shadows.h>
 #include <aml-psdk/game_sa/other/Clock.h>
 #include <aml-psdk/game_sa/base/ColModel.h>
 #include <aml-psdk/game_sa/base/Timer.h>
 
-MYMODCFG(net.Zmods64.underglow, Underglow, 1.0, Zmods64)
+MYMODCFG(net.Zmods64.underglow, Underglow, 1.2, Keinan)
 
-// ---- Settings (loaded from the .ini) ----
 static bool  ENABLED = true;
-static int   COL_R = 0, COL_G = 160, COL_B = 255;   // static colour
-static float BRIGHTNESS = 1.0f;                     // overall strength
-static float DAY_BOOST = 2.0f;                      // extra strength in daytime (6:00-20:00)
-static float LENGTH_SCALE = 1.3f, WIDTH_SCALE = 1.3f; // glow size compared with the car body
+static int   COL_R = 0, COL_G = 160, COL_B = 255;
+static float BRIGHTNESS = 1.0f;
+static float DAY_BOOST = 2.0f;
+static float LENGTH_SCALE = 1.3f, WIDTH_SCALE = 1.3f;
 static float Z_LIFT = 0.12f;
-
 static bool  BLINK = false;
-static float BLINK_SPEED = 2.0f;                    // blinks per second
-static bool  BLINK_SMOOTH = false;                  // true = fade in and out, false = hard on/off
-
+static float BLINK_SPEED = 2.0f;
+static bool  BLINK_SMOOTH = false;
 static bool  CYCLE = false;
-static float CYCLE_SECONDS = 6.0f;                  // seconds for one full trip through the colours
+static float CYCLE_SECONDS = 6.0f;
+static bool  FOR_PLAYER = true;
+static bool  FOR_PEDS = false;
+static int   PED_CHANCE = 100;
+static float PED_DIST = 40.0f;
+static int   PED_MODELS[64];
+static int   PED_MODEL_COUNT = 0;
 
 static uintptr_t g_texSym = 0;
 
-// Hue (0-1) to RGB with full saturation and brightness
 static void HueToRGB(float h, float& r, float& g, float& b)
 {
     h -= floorf(h);
@@ -56,11 +60,9 @@ static void DrawGlow(CVehicle* veh)
 
     float t = CTimer::m_snTimeInMilliseconds / 1000.0f;
 
-    // Colour: static, or moving through the rainbow
     float r = COL_R / 255.0f, g = COL_G / 255.0f, b = COL_B / 255.0f;
     if(CYCLE && CYCLE_SECONDS > 0.01f) HueToRGB(t / CYCLE_SECONDS, r, g, b);
 
-    // Blink
     float k = BRIGHTNESS;
     if(BLINK)
     {
@@ -72,7 +74,6 @@ static void DrawGlow(CVehicle* veh)
     if(CClock::GetIsTimeInRange(6, 20)) k *= DAY_BOOST;
     if(k <= 0.001f) return;
 
-    // Size from the vehicle's collision box
     const CBox& box = veh->GetColModel().m_boundBox;
     float halfLen = (box.m_vecMax.y - box.m_vecMin.y) * 0.5f * LENGTH_SCALE;
     float halfWid = (box.m_vecMax.x - box.m_vecMin.x) * 0.5f * WIDTH_SCALE;
@@ -85,7 +86,6 @@ static void DrawGlow(CVehicle* veh)
     if(fl < 0.001f) return;
     fwd.x /= fl; fwd.y /= fl;
 
-    // Ground height: the surface under the rear wheels, otherwise a ground search
     float z = 0.0f;
     bool ok = false;
     const CStoredCollPoly& poly = veh->m_RearCollPoly;
@@ -140,15 +140,52 @@ ON_MOD_LOAD()
     CYCLE_SECONDS = cfg->Bind("CycleSeconds", 6.0f, S)->GetFloat();
     cfg->Save();
 
+    FOR_PLAYER  = cfg->Bind("ForPlayerVehicle", true, S)->GetBool();
+    FOR_PEDS    = cfg->Bind("Enabled", false, "PedCars")->GetBool();
+    PED_CHANCE  = cfg->Bind("Chance", 100, "PedCars")->GetInt();
+    PED_DIST    = cfg->Bind("MaxDistance", 40.0f, "PedCars")->GetFloat();
+    const char* list = cfg->Bind("ModelIDs", "", "PedCars")->GetString();
+    PED_MODEL_COUNT = 0;
+    while(list && *list && PED_MODEL_COUNT < 64)
+    {
+        char* end = nullptr;
+        long id = strtol(list, &end, 10);
+        if(end == list) { ++list; continue; }
+        PED_MODELS[PED_MODEL_COUNT++] = (int)id;
+        list = end;
+    }
+    cfg->Save();
+
     if(!ENABLED) return;
 
     void* game = aml->GetLibHandle("libGTASA.so");
     g_texSym = aml->GetSym(game, "gpShadowExplosionTex");
 
-    // Player's vehicle only, once per frame
     Events::gameProcessEvent += []()
     {
-        CVehicle* veh = FindPlayerVehicle(-1, false);
-        if(veh) DrawGlow(veh);
+        CVehicle* mine = FindPlayerVehicle(-1, false);
+        if(mine && FOR_PLAYER) DrawGlow(mine);
+        if(!FOR_PEDS) return;
+
+        CVehiclePool* pool = CPools::ms_pVehiclePool;
+        if(!pool) return;
+        CVector cam = TheCamera.GetPosition();
+
+        for(int i = 0; i < pool->GetSize(); ++i)
+        {
+            CVehicle* veh = pool->GetAt(i);
+            if(!veh || veh == mine || !veh->m_pDriver || !veh->GetMatrix()) continue;
+
+            if(PED_MODEL_COUNT > 0)
+            {
+                bool listed = false;
+                for(int k = 0; k < PED_MODEL_COUNT && !listed; ++k) listed = (PED_MODELS[k] == veh->m_nModelIndex);
+                if(!listed) continue;
+            }
+            if((int)(((uintptr_t)veh >> 4) % 100) >= PED_CHANCE) continue;
+            if((cam - veh->GetPosition()).Magnitude() > PED_DIST) continue;
+
+            DrawGlow(veh);
+        }
     };
 }
