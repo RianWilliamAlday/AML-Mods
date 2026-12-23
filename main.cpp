@@ -18,7 +18,7 @@
 #include <aml-psdk/game_sa/engine/ModelInfo.h>
 #include <aml-psdk/game_sa/engine/VehicleModelInfo.h>
 
-MYMODCFG(net.Zmods64.vehiclelights, VehicleLights, 1.4, Keinan)
+MYMODCFG(net.Zmods64.vehiclelights, VehicleLights, 1.5, Keinan)
 
 static inline u8 Clamp8(float v) { return v < 0 ? 0 : (v > 255 ? 255 : (u8)v); }
 
@@ -27,7 +27,7 @@ static bool TAILPOOL_ON = true;   // [TailLightPool] Enabled
 static float TAIL_SIZE = 1.0f, TAIL_BRIGHT = 1.0f; // [TailLightPool] SizeScale, BrightnessScale
 static int   TAIL_R = 255, TAIL_G = 0, TAIL_B = 0;  // [TailLightPool] ColorR/G/B
 
-struct CoronaCfg { bool on; float size, bright; int r, g, b; }; // r,g,b = -1 keeps the game's colour
+struct CoronaCfg { bool on; float size, bright; int r, g, b; };
 static CoronaCfg HEAD_C, TAIL_C, REV_C, BIKE_HEAD_C, BIKE_TAIL_C;
 
 struct ShadowCfg { bool on; float len, width, bright; int r, g, b; };
@@ -108,13 +108,13 @@ DECL_HOOKv(RegTex, uintptr_t id, CEntity* e, u8 r, u8 g, u8 b, u8 a, const CVect
     float s = FlareStrength(e, r0, g0, pos);
     if(s <= 0.0f) return;
 
-    // a second, tiny corona that only carries the flare, dimmed by distance
     RegTex(id ^ 0x5A000000, e, (u8)(r * s), (u8)(g * s), (u8)(b * s), a, pos, 0.01f, range,
-        tex, FLARETYPE_SUN, 0, 0, 0, angle, false, pull, false, fade, false, false);
+        tex, FLARETYPE_HEADLIGHTS, 0, 0, 0, angle, false, pull, false, fade, false, false);
 }
 
 static uintptr_t g_expTexSym = 0;
 
+// The game's own headlight pools (cars and bikes) go through here.
 DECL_HOOKv(StoreCarLightShadow, CVehicle* car, i32 id, RwTexture* tex, CVector* pos,
     float fx, float fy, float sx, float sy, u8 r, u8 g, u8 b, float radius)
 {
@@ -187,7 +187,6 @@ static void DrawPools(CVehicle* veh, CMatrix& matrix, RwTexture* tex, int dummyI
         float x = light.x + back.x * len * 0.5f;
         float y = light.y + back.y * len * 0.5f;
 
-        // Best: the surface the car's rear wheels are on (what the game uses for headlight pools)
         float z = 0.0f;
         bool ok = false;
         const CStoredCollPoly& poly = veh->m_RearCollPoly;
@@ -233,7 +232,6 @@ DECL_HOOKv(DoVehicleLights, CVehicle* veh, CMatrix& matrix, u32 flags)
     float along = veh->m_vecMoveSpeed.x * matrix.up.x + veh->m_vecMoveSpeed.y * matrix.up.y;
     bool reversing = veh->m_fGasPedal < 0.0f && along < -0.02f;
     bool braking = veh->m_fBreakPedal > 0.0f;
-    // Parked, empty cars can hold the brake pedal down, so braking/reversing only counts with a driver
     bool bright = (braking || reversing) && veh->m_pDriver;
 
     // Draw when the vehicle's lights are on, or when braking/reversing (the game lights the tail lights then too)
@@ -318,7 +316,6 @@ static void ParseModelList(const char* list, int* out, int& count, int maxCount)
     }
 }
 
-// Hue (0-1) to RGB with full saturation and brightness
 static void HueToRGB(float h, float& r, float& g, float& b)
 {
     h -= floorf(h);
@@ -336,10 +333,39 @@ static void HueToRGB(float h, float& r, float& g, float& b)
     }
 }
 
-// Same "lights on" rule the tail light pools use
 static bool LightsAreOn(CVehicle* veh)
 {
     return (veh->m_nOverrideLights == 2) || (veh->m_nOverrideLights == 0 && veh->bLightsOn);
+}
+
+// Vehicles that have had the glow, remembered so it stays when the player gets in or out
+static CVehicle* g_remember[64];
+static int g_rememberCount = 0;
+static int g_rememberNext = 0;
+
+static bool IsRemembered(CVehicle* veh)
+{
+    for(int i = 0; i < g_rememberCount; ++i) if(g_remember[i] == veh) return true;
+    return false;
+}
+
+static void Remember(CVehicle* veh)
+{
+    if(IsRemembered(veh)) return;
+    if(g_rememberCount < 64) g_remember[g_rememberCount++] = veh;
+    else { g_remember[g_rememberNext] = veh; g_rememberNext = (g_rememberNext + 1) % 64; }
+}
+
+// Forget vehicles that are gone, so a new car in the same slot does not inherit the glow
+static void ForgetMissing(CVehiclePool* pool)
+{
+    for(int i = 0; i < g_rememberCount; )
+    {
+        bool found = false;
+        for(int k = 0; k < pool->GetSize() && !found; ++k) found = (pool->GetAt(k) == g_remember[i]);
+        if(found) ++i;
+        else g_remember[i] = g_remember[--g_rememberCount];
+    }
 }
 
 // Half length, half width and local centre of the vehicle's collision box
@@ -427,13 +453,12 @@ static void DrawGlow(CVehicle* veh)
         Ch(r), Ch(g), Ch(b), 7.0f);
 }
 
-
 static void LoadCorona(CoronaCfg& c, const char* section)
 {
     c.on     = cfg->Bind("Enabled", false, section)->GetBool();
     c.size   = cfg->Bind("SizeScale", 1.0f, section)->GetFloat();
     c.bright = cfg->Bind("BrightnessScale", 1.0f, section)->GetFloat();
-    c.r      = cfg->Bind("ColorR", -1, section)->GetInt(); // -1 = game default
+    c.r      = cfg->Bind("ColorR", -1, section)->GetInt();
     c.g      = cfg->Bind("ColorG", -1, section)->GetInt();
     c.b      = cfg->Bind("ColorB", -1, section)->GetInt();
 }
@@ -493,10 +518,10 @@ ON_MOD_LOAD()
     FOR_PEDS    = cfg->Bind("Enabled", false, "PedCars")->GetBool();
     PED_CHANCE  = cfg->Bind("Chance", 100, "PedCars")->GetInt();
     PED_DIST    = cfg->Bind("MaxDistance", 40.0f, "PedCars")->GetFloat();
-    ParseModelList(cfg->Bind("ModelIDs", "", "PedCars")->GetString(), PED_MODELS, PED_MODEL_COUNT, 64); // e.g. 411,541,451
+    ParseModelList(cfg->Bind("ModelIDs", "", "PedCars")->GetString(), PED_MODELS, PED_MODEL_COUNT, 64);
 
     const char* V = "VehicleTypes";
-    TYPE_CARS     = cfg->Bind("Cars", true, V)->GetBool();       // cars, trucks, monster trucks
+    TYPE_CARS     = cfg->Bind("Cars", true, V)->GetBool();
     TYPE_BIKES    = cfg->Bind("Motorbikes", false, V)->GetBool();
     TYPE_QUADS    = cfg->Bind("Quads", false, V)->GetBool();
     TYPE_BMX      = cfg->Bind("Bicycles", false, V)->GetBool();
@@ -511,7 +536,6 @@ ON_MOD_LOAD()
     void* game = aml->GetLibHandle("libGTASA.so");
     g_expTexSym = g_texSym = aml->GetSym(game, "gpShadowExplosionTex");
 
-    // Only hook what is actually switched on
     if(FLARE_ON || HEAD_C.on || TAIL_C.on || REV_C.on || BIKE_HEAD_C.on || BIKE_TAIL_C.on)
         HOOKSYM(RegTex, game, "_ZN8CCoronas14RegisterCoronaEjP7CEntityhhhhRK7CVectorffP9RwTexturehhhhfbfbfbb");
 
@@ -530,15 +554,22 @@ ON_MOD_LOAD()
             if(mine) g_lastPlayerVeh = mine;
 
             // Decide whether this vehicle gets the glow when the player gets into it
-            if(mine && mine != g_prevMine)
-            {
-                int roll = PLAYER_REROLL ? (rand() % 100) : (int)((((uintptr_t)mine >> 4) * 2654435761u >> 8) % 100);
-                g_playerGlowOn = roll < UG_PLAYER_CHANCE;
-            }
-            g_prevMine = mine;
-
             CVehiclePool* pool = CPools::ms_pVehiclePool;
             if(!pool) return;
+            ForgetMissing(pool);
+
+            if(mine && mine != g_prevMine)
+            {
+                if(IsRemembered(mine))
+                    g_playerGlowOn = true; // this car already had the glow (e.g. as a ped car), keep it
+                else
+                {
+                    int roll = PLAYER_REROLL ? (rand() % 100) : (int)((((uintptr_t)mine >> 4) * 2654435761u >> 8) % 100);
+                    g_playerGlowOn = roll < UG_PLAYER_CHANCE;
+                }
+            }
+            if(mine && g_playerGlowOn && FOR_PLAYER) Remember(mine);
+            g_prevMine = mine;
             CVector cam = TheCamera.GetPosition();
 
             // The vehicle the player left: keep it glowing while its lights are on
@@ -567,18 +598,23 @@ ON_MOD_LOAD()
                 // needs a driver, or (if enabled) its lights left on
                 if(!veh->m_pDriver && !(UG_KEEP_ON && LightsAreOn(veh))) continue;
 
-                // a model list limits it to specific cars
-                if(PED_MODEL_COUNT > 0)
+                bool remembered = IsRemembered(veh);
+                if(!remembered)
                 {
-                    bool listed = false;
-                    for(int k = 0; k < PED_MODEL_COUNT && !listed; ++k) listed = (PED_MODELS[k] == veh->m_nModelIndex);
-                    if(!listed) continue;
+                    // a model list limits it to specific cars
+                    if(PED_MODEL_COUNT > 0)
+                    {
+                        bool listed = false;
+                        for(int k = 0; k < PED_MODEL_COUNT && !listed; ++k) listed = (PED_MODELS[k] == veh->m_nModelIndex);
+                        if(!listed) continue;
+                    }
+                    // the chance picks a fixed share of cars, so a car does not flicker on and off
+                    if((int)(((uintptr_t)veh >> 4) % 100) >= PED_CHANCE) continue;
                 }
-                // the chance picks a fixed share of cars, so a car does not flicker on and off
-                if((int)(((uintptr_t)veh >> 4) % 100) >= PED_CHANCE) continue;
                 if((cam - veh->GetPosition()).Magnitude() > PED_DIST) continue;
 
                 DrawGlow(veh);
+                Remember(veh); // so the glow is still there when the player gets in
             }
         };
     }
