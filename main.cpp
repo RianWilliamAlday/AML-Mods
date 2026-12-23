@@ -18,7 +18,7 @@
 #include <aml-psdk/game_sa/engine/ModelInfo.h>
 #include <aml-psdk/game_sa/engine/VehicleModelInfo.h>
 
-MYMODCFG(net.Zmods64.vehiclelights, VehicleLights, 1.5, Keinan)
+MYMODCFG(net.Zmods64.vehiclelights, VehicleLights, 1.6, Keinan)
 
 static inline u8 Clamp8(float v) { return v < 0 ? 0 : (v > 255 ? 255 : (u8)v); }
 
@@ -27,12 +27,13 @@ static bool TAILPOOL_ON = true;   // [TailLightPool] Enabled
 static float TAIL_SIZE = 1.0f, TAIL_BRIGHT = 1.0f; // [TailLightPool] SizeScale, BrightnessScale
 static int   TAIL_R = 255, TAIL_G = 0, TAIL_B = 0;  // [TailLightPool] ColorR/G/B
 
-struct CoronaCfg { bool on; float size, bright; int r, g, b; };
+struct CoronaCfg { bool on; float size, bright; int r, g, b; }; // r,g,b = -1 keeps the game's colour
 static CoronaCfg HEAD_C, TAIL_C, REV_C, BIKE_HEAD_C, BIKE_TAIL_C;
 
 struct ShadowCfg { bool on; float len, width, bright; int r, g, b; };
 static ShadowCfg CAR_SH, BIKE_SH;
 
+//  1. Lens flare on vehicle headlights (fixed values)
 static const float FADE_START = 5.0f;  // no flare at or below this distance (metres)
 static const float FADE_END   = 25.0f; // full strength from this distance
 static const float FLARE_MAX  = 40.0f; // flare appears at this distance (fades in over the last 10 m)
@@ -77,7 +78,7 @@ static float FlareStrength(CEntity* e, u8 r, u8 g, const CVector& local)
     if(far < t) t = far;
     return t;
 }
-
+//  2. Corona editor + lens flare (one hook, since both use RegisterCorona)
 DECL_HOOKv(RegTex, uintptr_t id, CEntity* e, u8 r, u8 g, u8 b, u8 a, const CVector& pos,
     float size, float range, RwTexture* tex, eCoronaFlareType flare, u8 refl, u8 los, u8 trails,
     float angle, bool neon, float pull, bool fullBright, float fade, bool below, bool white)
@@ -108,13 +109,15 @@ DECL_HOOKv(RegTex, uintptr_t id, CEntity* e, u8 r, u8 g, u8 b, u8 a, const CVect
     float s = FlareStrength(e, r0, g0, pos);
     if(s <= 0.0f) return;
 
+    // a second, tiny corona that only carries the flare, dimmed by distance
     RegTex(id ^ 0x5A000000, e, (u8)(r * s), (u8)(g * s), (u8)(b * s), a, pos, 0.01f, range,
         tex, FLARETYPE_HEADLIGHTS, 0, 0, 0, angle, false, pull, false, fade, false, false);
 }
-
+//  3. Headlight pool editor (cars and bikes separately)
 static uintptr_t g_expTexSym = 0;
 
 // The game's own headlight pools (cars and bikes) go through here.
+// The tail light pool below uses the explosion texture, so those calls are left alone.
 DECL_HOOKv(StoreCarLightShadow, CVehicle* car, i32 id, RwTexture* tex, CVector* pos,
     float fx, float fy, float sx, float sy, u8 r, u8 g, u8 b, float radius)
 {
@@ -142,10 +145,10 @@ DECL_HOOKv(StoreCarLightShadow, CVehicle* car, i32 id, RwTexture* tex, CVector* 
     }
     StoreCarLightShadow(car, id, tex, pos, fx, fy, sx, sy, r, g, b, radius);
 }
-
+//  4. Tail light ground pools (fixed values)
 static const float POOL_MAX_DIST = 40.0f; // only draw for vehicles this close to the camera
 static const float POOL_LEN      = 1.4f;  // length of the red pool behind the car
-static const float POOL_LEN_BRK  = 2.2f;  // same while braking or reversing
+static const float POOL_LEN_BRK  = 2.2f;  // same while braking
 static const float POOL_WIDTH    = 0.8f;
 static const float Z_LIFT        = 0.12f; // raise the pool slightly so it can't sink under the surface
 static const bool  SINGLE_POOL   = false; // true = one wide pool per car instead of two
@@ -228,15 +231,15 @@ DECL_HOOKv(DoVehicleLights, CVehicle* veh, CMatrix& matrix, u32 flags)
     if(!tex) return;
     if((TheCamera.GetPosition() - matrix.pos).Magnitude() > POOL_MAX_DIST) return;
 
-    // Reversing: moving backward with the gas pedal in reverse
-    float along = veh->m_vecMoveSpeed.x * matrix.up.x + veh->m_vecMoveSpeed.y * matrix.up.y;
-    bool reversing = veh->m_fGasPedal < 0.0f && along < -0.02f;
     bool braking = veh->m_fBreakPedal > 0.0f;
-    bool bright = (braking || reversing) && veh->m_pDriver;
+    // Parked, empty cars can hold the brake pedal down, so braking only counts with a driver
+    bool bright = braking && veh->m_pDriver;
 
-    // Draw when the vehicle's lights are on, or when braking/reversing (the game lights the tail lights then too)
+    // Draw when the vehicle's lights are on, or when the brake is lit
     bool lightsOn = (veh->m_nOverrideLights == 2) || (veh->m_nOverrideLights == 0 && veh->bLightsOn);
-    if(!lightsOn && !bright) return;
+    // With the lights off, only braking lights it up
+    bool brakeLit = braking && veh->m_pDriver;
+    if(!lightsOn && !brakeLit) return;
 
     int red = bright ? RED_BRAKE : RED;
     if(CClock::GetIsTimeInRange(6, 20))
@@ -249,7 +252,7 @@ DECL_HOOKv(DoVehicleLights, CVehicle* veh, CMatrix& matrix, u32 flags)
               bright ? POOL_LEN_BRK : POOL_LEN,
               red * TAIL_R / 255, red * TAIL_G / 255, red * TAIL_B / 255);
 }
-
+//  5. Neon underglow (player and ped vehicles)
 static bool  UG_ON = false;
 static int   UG_R = 0, UG_G = 160, UG_B = 255;   // static colour
 static float UG_BRIGHT = 1.0f;                     // overall strength
@@ -265,7 +268,6 @@ static bool  CYCLE = false;
 static float CYCLE_SECONDS = 6.0f;                  // seconds for one full trip through the colours
 
 // Cars driven by other peds
-static bool  UG_KEEP_ON = true;          // [Underglow] KeepOnWhenLeft: stay on after the driver gets out, while the lights are on
 static CVehicle* g_lastPlayerVeh = nullptr;
 static CVehicle* g_prevMine = nullptr;   // the player's vehicle last frame
 static bool  g_playerGlowOn = true;      // did the dice allow the glow for the current vehicle?
@@ -296,7 +298,7 @@ static bool VehicleAllowed(CVehicle* veh)
     else if(veh->IsHeli() || veh->m_nVehicleClass == VEHICLE_FHELI)   ok = TYPE_HELIS;
     else if(veh->IsPlane() || veh->m_nVehicleClass == VEHICLE_FPLANE) ok = TYPE_PLANES;
     else if(veh->IsTrailer())     ok = TYPE_TRAILERS;
-    if(!ok) return false; // trains and anything unknown never get it
+    if(!ok) return false;
 
     for(int i = 0; i < EXCLUDE_COUNT; ++i)
         if(EXCLUDE_MODELS[i] == veh->m_nModelIndex) return false;
@@ -316,6 +318,7 @@ static void ParseModelList(const char* list, int* out, int& count, int maxCount)
     }
 }
 
+// Hue (0-1) to RGB with full saturation and brightness
 static void HueToRGB(float h, float& r, float& g, float& b)
 {
     h -= floorf(h);
@@ -458,7 +461,7 @@ static void LoadCorona(CoronaCfg& c, const char* section)
     c.on     = cfg->Bind("Enabled", false, section)->GetBool();
     c.size   = cfg->Bind("SizeScale", 1.0f, section)->GetFloat();
     c.bright = cfg->Bind("BrightnessScale", 1.0f, section)->GetFloat();
-    c.r      = cfg->Bind("ColorR", -1, section)->GetInt();
+    c.r      = cfg->Bind("ColorR", -1, section)->GetInt(); // -1 = game default
     c.g      = cfg->Bind("ColorG", -1, section)->GetInt();
     c.b      = cfg->Bind("ColorB", -1, section)->GetInt();
 }
@@ -512,16 +515,15 @@ ON_MOD_LOAD()
     CYCLE_SECONDS = cfg->Bind("CycleSeconds", 6.0f, S)->GetFloat();
 
     FOR_PLAYER  = cfg->Bind("ForPlayerVehicle", true, S)->GetBool();
-    UG_KEEP_ON     = cfg->Bind("KeepOnWhenLeft", true, S)->GetBool();
     UG_PLAYER_CHANCE = cfg->Bind("PlayerChance", 100, S)->GetInt();
     PLAYER_REROLL = cfg->Bind("RerollOnEnter", false, S)->GetBool();
     FOR_PEDS    = cfg->Bind("Enabled", false, "PedCars")->GetBool();
     PED_CHANCE  = cfg->Bind("Chance", 100, "PedCars")->GetInt();
     PED_DIST    = cfg->Bind("MaxDistance", 40.0f, "PedCars")->GetFloat();
-    ParseModelList(cfg->Bind("ModelIDs", "", "PedCars")->GetString(), PED_MODELS, PED_MODEL_COUNT, 64);
+    ParseModelList(cfg->Bind("ModelIDs", "", "PedCars")->GetString(), PED_MODELS, PED_MODEL_COUNT, 64); // e.g. 411,541,451
 
     const char* V = "VehicleTypes";
-    TYPE_CARS     = cfg->Bind("Cars", true, V)->GetBool();
+    TYPE_CARS     = cfg->Bind("Cars", true, V)->GetBool();       // cars, trucks, monster trucks
     TYPE_BIKES    = cfg->Bind("Motorbikes", false, V)->GetBool();
     TYPE_QUADS    = cfg->Bind("Quads", false, V)->GetBool();
     TYPE_BMX      = cfg->Bind("Bicycles", false, V)->GetBool();
@@ -536,6 +538,7 @@ ON_MOD_LOAD()
     void* game = aml->GetLibHandle("libGTASA.so");
     g_expTexSym = g_texSym = aml->GetSym(game, "gpShadowExplosionTex");
 
+    // Only hook what is actually switched on
     if(FLARE_ON || HEAD_C.on || TAIL_C.on || REV_C.on || BIKE_HEAD_C.on || BIKE_TAIL_C.on)
         HOOKSYM(RegTex, game, "_ZN8CCoronas14RegisterCoronaEjP7CEntityhhhhRK7CVectorffP9RwTexturehhhhfbfbfbb");
 
@@ -574,7 +577,7 @@ ON_MOD_LOAD()
 
             // The vehicle the player left: keep it glowing while its lights are on
             CVehicle* left = nullptr;
-            if(!mine && UG_KEEP_ON && g_lastPlayerVeh)
+            if(!mine && g_lastPlayerVeh)
             {
                 for(int i = 0; i < pool->GetSize(); ++i)
                     if(pool->GetAt(i) == g_lastPlayerVeh) { left = g_lastPlayerVeh; break; } // still exists
@@ -596,7 +599,7 @@ ON_MOD_LOAD()
                 if(FOR_PLAYER && veh == g_lastPlayerVeh) continue; // handled above
 
                 // needs a driver, or (if enabled) its lights left on
-                if(!veh->m_pDriver && !(UG_KEEP_ON && LightsAreOn(veh))) continue;
+                if(!veh->m_pDriver && !LightsAreOn(veh)) continue;
 
                 bool remembered = IsRemembered(veh);
                 if(!remembered)
@@ -614,7 +617,7 @@ ON_MOD_LOAD()
                 if((cam - veh->GetPosition()).Magnitude() > PED_DIST) continue;
 
                 DrawGlow(veh);
-                Remember(veh); // so the glow is still there when the player gets in
+                Remember(veh);
             }
         };
     }
