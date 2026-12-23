@@ -14,29 +14,33 @@
 
 MYMODCFG(net.Zmods64.underglow, Underglow, 1.4, Keinan)
 
+// ---- Settings (loaded from the .ini) ----
 static bool  ENABLED = true;
-static int   COL_R = 0, COL_G = 160, COL_B = 255;
-static float BRIGHTNESS = 1.0f;
-static float DAY_BOOST = 2.0f;
-static float LENGTH_SCALE = 1.3f, WIDTH_SCALE = 1.3f;
+static int   COL_R = 0, COL_G = 160, COL_B = 255;   // static colour
+static float BRIGHTNESS = 1.0f;                     // overall strength
+static float DAY_BOOST = 2.0f;                      // extra strength in daytime (6:00-20:00)
+static float LENGTH_SCALE = 1.3f, WIDTH_SCALE = 1.3f; // glow size compared with the car body
 static float Z_LIFT = 0.12f;
 
 static bool  BLINK = false;
-static float BLINK_SPEED = 2.0f;
-static bool  BLINK_SMOOTH = false;  
-static bool  CYCLE = false;
-static float CYCLE_SECONDS = 6.0f;
+static float BLINK_SPEED = 2.0f;                    // blinks per second
+static bool  BLINK_SMOOTH = false;                  // true = fade in and out, false = hard on/off
 
-static bool  FOR_PLAYER = true;
-static bool  FOR_PEDS = false;
-static int   PED_CHANCE = 100;
-static float PED_DIST = 40.0f;
-static int   PED_MODELS[64];
+static bool  CYCLE = false;
+static float CYCLE_SECONDS = 6.0f;                  // seconds for one full trip through the colours
+
+// Cars driven by other peds
+static bool  FOR_PLAYER = true;       // [Underglow] ForPlayerVehicle
+static bool  FOR_PEDS = false;        // [PedCars] Enabled
+static int   PED_CHANCE = 100;        // [PedCars] Chance: percent of ped cars that get it
+static float PED_DIST = 40.0f;        // [PedCars] MaxDistance
+static int   PED_MODELS[64];          // [PedCars] ModelIDs (empty list = every model)
 static int   PED_MODEL_COUNT = 0;
 
+// Which kinds of vehicle get the glow ([VehicleTypes] in the .ini)
 static bool TYPE_CARS = true, TYPE_BIKES = false, TYPE_QUADS = false, TYPE_BMX = false;
 static bool TYPE_BOATS = false, TYPE_HELIS = false, TYPE_PLANES = false, TYPE_TRAILERS = false;
-static int  EXCLUDE_MODELS[64];
+static int  EXCLUDE_MODELS[64];       // [VehicleTypes] ExcludeModelIDs: models that never get it
 static int  EXCLUDE_COUNT = 0;
 
 static uintptr_t g_texSym = 0;
@@ -52,13 +56,14 @@ static bool VehicleAllowed(CVehicle* veh)
     else if(veh->IsHeli() || veh->m_nVehicleClass == VEHICLE_FHELI)   ok = TYPE_HELIS;
     else if(veh->IsPlane() || veh->m_nVehicleClass == VEHICLE_FPLANE) ok = TYPE_PLANES;
     else if(veh->IsTrailer())     ok = TYPE_TRAILERS;
-    if(!ok) return false;
+    if(!ok) return false; // trains and anything unknown never get it
 
     for(int i = 0; i < EXCLUDE_COUNT; ++i)
         if(EXCLUDE_MODELS[i] == veh->m_nModelIndex) return false;
     return true;
 }
 
+// Reads "411,541,451" into out[]; only real vehicle model IDs (400-611) are kept
 static void ParseModelList(const char* list, int* out, int& count, int maxCount)
 {
     count = 0;
@@ -72,6 +77,7 @@ static void ParseModelList(const char* list, int* out, int& count, int maxCount)
     }
 }
 
+// Hue (0-1) to RGB with full saturation and brightness
 static void HueToRGB(float h, float& r, float& g, float& b)
 {
     h -= floorf(h);
@@ -89,6 +95,19 @@ static void HueToRGB(float h, float& r, float& g, float& b)
     }
 }
 
+// Half length, half width and local centre of the vehicle's collision box
+static void GetBoxSize(CVehicle* veh, float& halfLen, float& halfWid, CVector& center)
+{
+    CColModel& col = veh->GetColModel();
+    CVector mn = col.m_boundBox.m_vecMin;
+    CVector mx = col.m_boundBox.m_vecMax;
+    halfLen = (mx.y - mn.y) * 0.5f;
+    halfWid = (mx.x - mn.x) * 0.5f;
+    center.x = (mx.x + mn.x) * 0.5f;
+    center.y = (mx.y + mn.y) * 0.5f;
+    center.z = 0.0f;
+}
+
 static void DrawGlow(CVehicle* veh)
 {
     if(!g_texSym || !VehicleAllowed(veh)) return;
@@ -98,9 +117,11 @@ static void DrawGlow(CVehicle* veh)
 
     float t = CTimer::m_snTimeInMilliseconds / 1000.0f;
 
+    // Colour: static, or moving through the rainbow
     float r = COL_R / 255.0f, g = COL_G / 255.0f, b = COL_B / 255.0f;
     if(CYCLE && CYCLE_SECONDS > 0.01f) HueToRGB(t / CYCLE_SECONDS, r, g, b);
 
+    // Blink
     float k = BRIGHTNESS;
     if(BLINK)
     {
@@ -110,18 +131,22 @@ static void DrawGlow(CVehicle* veh)
         else             k *= (phase < 0.5f) ? 1.0f : 0.0f;
     }
     if(CClock::GetIsTimeInRange(6, 20)) k *= DAY_BOOST;
-    if(k <= 0.001f) return
-    const CBox& box = veh->GetColModel().m_boundBox;
-    float halfLen = (box.m_vecMax.y - box.m_vecMin.y) * 0.5f * LENGTH_SCALE;
-    float halfWid = (box.m_vecMax.x - box.m_vecMin.x) * 0.5f * WIDTH_SCALE;
-    CVector localCenter((box.m_vecMax.x + box.m_vecMin.x) * 0.5f,
-                        (box.m_vecMax.y + box.m_vecMin.y) * 0.5f, 0.0f);
+    if(k <= 0.001f) return;
+
+    // Size and centre from the vehicle's collision box
+    float halfLen = 0.0f, halfWid = 0.0f;
+    CVector localCenter(0.0f, 0.0f, 0.0f);
+    GetBoxSize(veh, halfLen, halfWid, localCenter);
+    halfLen *= LENGTH_SCALE;
+    halfWid *= WIDTH_SCALE;
     CVector c = m->TransformPos(localCenter);
 
     CVector fwd(m->up.x, m->up.y, 0.0f);
     float fl = sqrtf(fwd.x * fwd.x + fwd.y * fwd.y);
     if(fl < 0.001f) return;
     fwd.x /= fl; fwd.y /= fl;
+
+    // Ground height: the surface under the rear wheels, otherwise a ground search
     float z = 0.0f;
     bool ok = false;
     const CStoredCollPoly& poly = veh->m_RearCollPoly;
@@ -180,10 +205,10 @@ ON_MOD_LOAD()
     FOR_PEDS    = cfg->Bind("Enabled", false, "PedCars")->GetBool();
     PED_CHANCE  = cfg->Bind("Chance", 100, "PedCars")->GetInt();
     PED_DIST    = cfg->Bind("MaxDistance", 40.0f, "PedCars")->GetFloat();
-    ParseModelList(cfg->Bind("ModelIDs", "", "PedCars")->GetString(), PED_MODELS, PED_MODEL_COUNT, 64);
+    ParseModelList(cfg->Bind("ModelIDs", "", "PedCars")->GetString(), PED_MODELS, PED_MODEL_COUNT, 64); // e.g. 411,541,451
 
     const char* V = "VehicleTypes";
-    TYPE_CARS     = cfg->Bind("Cars", true, V)->GetBool();
+    TYPE_CARS     = cfg->Bind("Cars", true, V)->GetBool();       // cars, trucks, monster trucks
     TYPE_BIKES    = cfg->Bind("Motorbikes", false, V)->GetBool();
     TYPE_QUADS    = cfg->Bind("Quads", false, V)->GetBool();
     TYPE_BMX      = cfg->Bind("Bicycles", false, V)->GetBool();
@@ -214,12 +239,14 @@ ON_MOD_LOAD()
             CVehicle* veh = pool->GetAt(i);
             if(!veh || veh == mine || !veh->m_pDriver || !veh->GetMatrix()) continue;
 
+            // a model list limits it to specific cars
             if(PED_MODEL_COUNT > 0)
             {
                 bool listed = false;
                 for(int k = 0; k < PED_MODEL_COUNT && !listed; ++k) listed = (PED_MODELS[k] == veh->m_nModelIndex);
                 if(!listed) continue;
             }
+            // the chance picks a fixed share of cars, so a car does not flicker on and off
             if((int)(((uintptr_t)veh >> 4) % 100) >= PED_CHANCE) continue;
             if((cam - veh->GetPosition()).Magnitude() > PED_DIST) continue;
 
