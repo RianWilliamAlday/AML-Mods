@@ -23,10 +23,10 @@ static float Z_LIFT = 0.12f;
 
 static bool  BLINK = false;
 static float BLINK_SPEED = 2.0f;
-static bool  BLINK_SMOOTH = false;
-
+static bool  BLINK_SMOOTH = false;  
 static bool  CYCLE = false;
-static float CYCLE_SECONDS = 6.0f; 
+static float CYCLE_SECONDS = 6.0f;
+
 static bool  FOR_PLAYER = true;
 static bool  FOR_PEDS = false;
 static int   PED_CHANCE = 100;
@@ -110,8 +110,7 @@ static void DrawGlow(CVehicle* veh)
         else             k *= (phase < 0.5f) ? 1.0f : 0.0f;
     }
     if(CClock::GetIsTimeInRange(6, 20)) k *= DAY_BOOST;
-    if(k <= 0.001f) return;
-
+    if(k <= 0.001f) return
     const CBox& box = veh->GetColModel().m_boundBox;
     float halfLen = (box.m_vecMax.y - box.m_vecMin.y) * 0.5f * LENGTH_SCALE;
     float halfWid = (box.m_vecMax.x - box.m_vecMin.x) * 0.5f * WIDTH_SCALE;
@@ -123,7 +122,6 @@ static void DrawGlow(CVehicle* veh)
     float fl = sqrtf(fwd.x * fwd.x + fwd.y * fwd.y);
     if(fl < 0.001f) return;
     fwd.x /= fl; fwd.y /= fl;
-
     float z = 0.0f;
     bool ok = false;
     const CStoredCollPoly& poly = veh->m_RearCollPoly;
@@ -221,7 +219,7 @@ ON_MOD_LOAD()
                 bool listed = false;
                 for(int k = 0; k < PED_MODEL_COUNT && !listed; ++k) listed = (PED_MODELS[k] == veh->m_nModelIndex);
                 if(!listed) continue;
-            
+            }
             if((int)(((uintptr_t)veh >> 4) % 100) >= PED_CHANCE) continue;
             if((cam - veh->GetPosition()).Magnitude() > PED_DIST) continue;
 
