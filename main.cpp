@@ -12,7 +12,7 @@
 #include <aml-psdk/game_sa/base/ColModel.h>
 #include <aml-psdk/game_sa/base/Timer.h>
 
-MYMODCFG(net.Zmods64.underglow, Underglow, 1.2, Keinan)
+MYMODCFG(net.Zmods64.underglow, Underglow, 1.0, Zmods64)
 
 static bool  ENABLED = true;
 static int   COL_R = 0, COL_G = 160, COL_B = 255;
@@ -31,9 +31,7 @@ static int   PED_CHANCE = 100;
 static float PED_DIST = 40.0f;
 static int   PED_MODELS[64];
 static int   PED_MODEL_COUNT = 0;
-
 static uintptr_t g_texSym = 0;
-
 static void HueToRGB(float h, float& r, float& g, float& b)
 {
     h -= floorf(h);
@@ -151,7 +149,7 @@ ON_MOD_LOAD()
         char* end = nullptr;
         long id = strtol(list, &end, 10);
         if(end == list) { ++list; continue; }
-        PED_MODELS[PED_MODEL_COUNT++] = (int)id;
+        if(id >= 400 && id <= 611) PED_MODELS[PED_MODEL_COUNT++] = (int)id;
         list = end;
     }
     cfg->Save();
