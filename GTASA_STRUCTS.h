@@ -19,7 +19,9 @@ enum eEntityType {
 };
 
 struct CEntity {
-    char pad_0[0x36];
+    char pad_0[0x22];
+    int16_t m_nModelIndex;
+    char pad_24[0x12];
     uint8_t m_nType : 3;
 };
 
