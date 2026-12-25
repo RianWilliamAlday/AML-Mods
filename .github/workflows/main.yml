@@ -12,6 +12,7 @@ jobs:
       - name: Get AML mod headers
         run: |
           git clone --depth 1 https://github.com/RusJJ/AndroidModLoader aml
+          git clone --depth 1 [https://github.com/RusJJ/AArchASMHelper](https://github.com/RusJJ/AArchASMHelper) AArchASMHelper
           cp -r aml/mod ./mod
           rm -rf aml
 
