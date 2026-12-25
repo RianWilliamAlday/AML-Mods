@@ -15,6 +15,7 @@ jobs:
           git clone --depth 1 https://github.com/RusJJ/AArchASMHelper AArchASMHelper
           cp -r aml/mod ./mod
           rm -rf aml
+          touch GTASA_STRUCTS.h
 
       - name: Compile
         run: |
