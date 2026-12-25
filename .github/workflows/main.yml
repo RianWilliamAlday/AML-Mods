@@ -1,0 +1,38 @@
+name: AML Mod Compiler
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Download AndroidModLoader mod template
+        run: |
+          wget -O ./AML_src.zip https://github.com/RusJJ/AndroidModLoader/archive/refs/heads/main.zip
+          unzip -q ./AML_src.zip
+          mv ./AndroidModLoader-main/mod ./mod
+          rm -rf ./AML_src.zip ./AndroidModLoader-main
+
+      - name: Install Android NDK (r24)
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r24
+          local-cache: true
+
+      - name: Build the code
+        run: ndk-build NDK_PROJECT_PATH=. APP_BUILD_SCRIPT=./Android.mk NDK_APPLICATION_MK=./Application.mk
+
+      - name: Upload the mod
+        uses: actions/upload-artifact@v4
+        with:
+          name: compiled-mod
+          path: ./libs
